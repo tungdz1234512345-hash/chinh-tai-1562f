@@ -1,5 +1,5 @@
 "use strict";
-const CACHE = "chinh-tai-1562f-v2";
+const CACHE = "chinh-tai-1562f-v3";
 const ASSETS = ["./", "index.html", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", (event) => {

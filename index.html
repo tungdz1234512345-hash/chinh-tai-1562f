@@ -53,7 +53,8 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent);margin:0}
 <h2>Kết nối tai nghe</h2>
 <p id="status">Chưa kết nối. Chỉnh và lưu cài đặt vẫn dùng được.</p>
 <button class="primary" id="connectBtn" type="button">Kết nối Bluetooth</button>
-<p class="hint" id="connectHint">Lấy cả hai tai ra khỏi hộp, để gần điện thoại rồi bấm Kết nối và chọn đúng <b>cc pro</b>.</p>
+<button type="button" id="connectAllBtn" style="width:100%;margin-top:10px">Không thấy cc pro? Tìm tất cả thiết bị</button>
+<p class="hint" id="connectHint">Lấy cả hai tai ra khỏi hộp, để gần điện thoại rồi bấm Kết nối và chọn đúng <b>cc pro</b>. Nút dự phòng hiện mọi thiết bị Bluetooth gần đây nên dễ chọn nhầm — chỉ dùng khi không thấy cc pro.</p>
 </section>
 
 <section class="card">
@@ -96,7 +97,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent);margin:0}
 <button class="primary" id="applyBtn" type="button">Áp dụng</button>
 <button class="warn" id="resetBtn" type="button">Đặt lại</button>
 </div>
-<p class="hint">Áp dụng luôn lưu cài đặt. Chỉ khi đã kết nối Bluetooth thật, app mới gửi lệnh chế độ + mức xuống tai.</p>
+<p class="hint">Áp dụng lưu cài đặt trong app. Lệnh đổi chế độ/mức xuống tai đang bị khóa vì chưa xác thực được trên đúng tai này; app chỉ gửi lệnh nhận diện chỉ-đọc sau khi kết nối.</p>
 </section>
 
 <section class="card">
@@ -177,10 +178,10 @@ function render(syncInputs=true){
   document.querySelectorAll("#modes button").forEach(b=>b.classList.toggle("active",b.dataset.mode===state.mode));
   if(syncInputs){ancEl.value=state.anc;transEl.value=state.transparency;crackleEl.checked=state.antiCrackle;}
   document.getElementById("ancOut").textContent=fmt(state.anc);
-  document.getElementById("transparencyOut").textContent=fmt(state.transparency)+(state.antiCrackle&&state.transparency>CRACKLE_CAP?" → gửi "+fmt(CRACKLE_CAP):"");
+  document.getElementById("transparencyOut").textContent=fmt(state.transparency)+(state.antiCrackle&&state.transparency>CRACKLE_CAP?" → mức an toàn "+fmt(CRACKLE_CAP):"");
   document.getElementById("presetHint").textContent=PRESETS[state.preset]?PRESETS[state.preset].hint:"Tùy chỉnh theo tay anh.";
   document.getElementById("crackleHint").textContent=state.antiCrackle
-    ?"Đang bật: xuyên âm gửi thật bị kẹp ở +2 để tránh rè. Tắt chống rè mới đẩy xuyên âm lên hết cỡ."
+    ?"Đang bật: mức xuyên âm an toàn bị kẹp ở +2 để tránh rè. Tắt chống rè mới để mức xuyên âm lên hết cỡ."
     :"Đang tắt: xuyên âm đẩy hết cỡ. Nếu rè, hạ xuyên âm xuống 1 nấc hoặc bật lại chống rè.";
   document.getElementById("preampHint").textContent="Preamp của preset: "+fmt(state.preamp)+" dB (chống vỡ tiếng khi tăng bass/treble).";
   document.querySelectorAll(".eqrow").forEach((row,i)=>{
@@ -194,25 +195,97 @@ function raceFrame(op,payload){
   const len=2+payload.length;
   return new Uint8Array([0x05,0x5a,len&0xff,(len>>8)&0xff,op&0xff,(op>>8)&0xff,...payload]);
 }
-function modePayloads(){
-  // Tai clone cc pro: thử biến thể clone trước, không có phản hồi đọc lại thì thử payload JBL/AB1562.
-  if(state.mode==="off")return[[0x00,0x0b]];
-  if(state.mode==="transparency")return[[0x00,0x0a,0x09,0x04],[0x00,0x0a,0x0a]];
-  return[[0x00,0x0a,0x01,0x00],[0x00,0x0a,0x01]];
+// Khóa an toàn 2 lớp: lệnh SET chưa xác thực trên đúng tai cc pro này.
+// Lớp 1: cờ SET_VERIFIED=false. Lớp 2: writeFrame chặn cứng mọi opcode ngoài danh sách chỉ-đọc.
+const SET_VERIFIED=false;
+const BLOCKED_OPS=new Set([0x0e06,0x0901]);
+const FINGERPRINT_OPS=[0x1e08,0x0cd5,0x0301];
+const READONLY_OPS=new Set(FINGERPRINT_OPS);
+const CMD_GAP_MS=500;
+const CMD_TIMEOUT_MS=6000;
+let fingerprintVerified=false;
+let fingerprintRunning=false;
+let rxWaiters=[];
+let cmdChain=Promise.resolve();
+function sleep(ms){return new Promise(res=>setTimeout(res,ms));}
+function frameOp(frame){return frame[4]|(frame[5]<<8);}
+function parseRaceResponse(v){
+  if(!v||v.length<7)return null;
+  if(v[0]!==0x05||(v[1]!==0x5a&&v[1]!==0x5b))return null;
+  return{id:v[4]|(v[5]<<8),status:v[6]};
 }
-let rxWaiter=null;
-function waitRx(ms){return new Promise(res=>{const t=setTimeout(()=>{rxWaiter=null;res(false);},ms);rxWaiter=()=>{clearTimeout(t);rxWaiter=null;res(true);};});}
-function levelPayload(){
-  const level=state.mode==="transparency"?effectiveTransparency():state.anc;
-  const lv=Math.max(-10,Math.min(10,Math.round(level)));
-  return[0x00,0x1e,lv&0xff,(lv>>8)&0xff];
+function isVerifiedResponse(v,expectedOp){
+  const r=parseRaceResponse(v);
+  return !!r&&(r.id===expectedOp||r.id===(expectedOp|0x8000))&&r.status===0x00;
+}
+function waitVerified(op,ms){
+  return new Promise(res=>{
+    const waiter={op:op,res:res,timer:null};
+    waiter.timer=setTimeout(()=>{
+      rxWaiters=rxWaiters.filter(w=>w!==waiter);
+      res(false);
+    },ms);
+    rxWaiters.push(waiter);
+  });
+}
+function handleRx(v){
+  log("RX: "+Array.from(v).map(x=>x.toString(16).padStart(2,"0")).join(" "));
+  // Chỉ phản hồi đúng ID + status=0 mới tính là verified; RX lạ không mở khóa gì cả.
+  rxWaiters.slice().forEach(w=>{
+    if(isVerifiedResponse(v,w.op)){
+      clearTimeout(w.timer);
+      rxWaiters=rxWaiters.filter(x=>x!==w);
+      w.res(true);
+    }
+  });
 }
 async function writeFrame(frame,label){
+  const op=frameOp(frame);
+  if(!SET_VERIFIED&&BLOCKED_OPS.has(op)){
+    log("CHẶN lệnh SET chưa xác thực: "+label+" op=0x"+op.toString(16));
+    throw new Error("Lệnh SET chưa xác thực đã bị khóa an toàn.");
+  }
+  if(!READONLY_OPS.has(op)){
+    log("CHẶN opcode ngoài danh sách chỉ-đọc: "+label+" op=0x"+op.toString(16));
+    throw new Error("Opcode không nằm trong danh sách chỉ-đọc đã bị chặn.");
+  }
   const p=writeChar.properties||{};
   if(p.writeWithoutResponse&&writeChar.writeValueWithoutResponse)await writeChar.writeValueWithoutResponse(frame);
   else if(p.write&&writeChar.writeValueWithResponse)await writeChar.writeValueWithResponse(frame);
   else await writeChar.writeValue(frame);
   log("TX "+label+": "+Array.from(frame).map(x=>x.toString(16).padStart(2,"0")).join(" "));
+}
+function sendReadonly(op,label){
+  // Hàng đợi tuần tự: 1 lệnh/lần, chờ phản hồi đúng ID+status tối đa 6s, giãn 500ms giữa các lệnh.
+  const run=async()=>{
+    await writeFrame(raceFrame(op,[]),label);
+    const ok=await waitVerified(op,CMD_TIMEOUT_MS);
+    await sleep(CMD_GAP_MS);
+    return ok;
+  };
+  const p=cmdChain.then(run,run);
+  cmdChain=p.catch(()=>{});
+  return p;
+}
+async function runFingerprint(){
+  if(!writeChar||fingerprintRunning)return fingerprintVerified;
+  fingerprintRunning=true;
+  let okCount=0;
+  try{
+    log("Bắt đầu nhận diện tai bằng lệnh chỉ-đọc (không đổi cài đặt trên tai).");
+    for(const op of FINGERPRINT_OPS){
+      const ok=await sendReadonly(op,"fingerprint-0x"+op.toString(16));
+      log("Fingerprint 0x"+op.toString(16)+": "+(ok?"phản hồi đúng ID+status":"không có phản hồi đúng trong 6s"));
+      if(ok)okCount++;
+      if(!writeChar)break;
+    }
+  }catch(e){
+    log("Lỗi nhận diện tai: "+e.message);
+  }
+  fingerprintRunning=false;
+  fingerprintVerified=okCount>0;
+  log("Nhận diện tai xong: "+okCount+"/"+FINGERPRINT_OPS.length+" phản hồi đúng, fingerprintVerified="+fingerprintVerified);
+  return fingerprintVerified;
 }
 
 document.getElementById("applyBtn").onclick=async()=>{
@@ -222,43 +295,45 @@ document.getElementById("applyBtn").onclick=async()=>{
     log("Áp dụng: đã lưu local, không gửi lệnh (chưa kết nối).");
     return;
   }
-  try{
-    let verified=false;
-    for(const mp of modePayloads()){
-      await writeFrame(raceFrame(0x0e06,mp),"mode");
-      if(state.mode!=="off")await writeFrame(raceFrame(0x0e06,levelPayload()),"level");
-      await writeFrame(raceFrame(0x0901,[0x05,0x00]),"read-mode");
-      await writeFrame(raceFrame(0x0901,[0x07,0x00]),"read-level");
-      if(await waitRx(1200)){verified=true;break;}
-      log("Chưa thấy tai phản hồi, thử payload tiếp theo nếu có.");
-    }
-    setStatus(verified?"Tai đã phản hồi lệnh. Nghe thử: nếu chưa đổi, chụp nhật ký gửi lại. EQ vẫn chỉ lưu trong app."
-      :"Đã gửi lệnh nhưng tai KHÔNG phản hồi — chưa chứng minh có tác dụng. Chụp nhật ký gửi lại để sửa tiếp.");
-    log("Áp dụng xong, verified="+verified);
-  }catch(e){
-    setStatus("Gửi lệnh thất bại: "+e.message);
-    log("Lỗi gửi lệnh: "+e.message);
+  log("Áp dụng: đã lưu local. Lệnh SET đang khóa an toàn (SET_VERIFIED=false), không gửi lệnh đổi chế độ/mức xuống tai.");
+  if(!fingerprintVerified){
+    setStatus("Đã lưu cài đặt. Lệnh đổi chế độ/mức đang khóa vì chưa xác thực; đang chạy lại nhận diện chỉ-đọc…");
+    await runFingerprint();
   }
+  setStatus(fingerprintVerified
+    ?"Đã lưu cài đặt và tai đã phản hồi đúng lệnh nhận diện chỉ-đọc. Lệnh đổi chế độ/mức vẫn khóa cho tới khi xác thực xong trên đúng tai này; EQ vẫn chỉ lưu trong app. Bấm Sao chép nhật ký gửi lại để mở khóa đúng cách."
+    :"Đã lưu cài đặt. Tai chưa phản hồi đúng lệnh nhận diện chỉ-đọc nên mọi lệnh SET vẫn khóa. Bấm Sao chép nhật ký gửi lại để kiểm tra tiếp.");
 };
 document.getElementById("resetBtn").onclick=()=>{
   state=defaults();save();render();
-  setStatus("Đã đặt lại về Sony Max và lưu trong app. Bấm Áp dụng để gửi nếu đang kết nối thật.");
+  setStatus("Đã đặt lại về Sony Max và lưu trong app.");
   log("Đặt lại Sony Max.");
 };
 
-document.getElementById("connectBtn").onclick=async()=>{
+async function connectBluetooth(useFallback){
   if(!navigator.bluetooth){
     setStatus("Trình duyệt này không có Web Bluetooth. Safari iPhone không hỗ trợ; hãy thử Bluefy trên iOS hoặc Chrome trên máy tính. Cài đặt vẫn chỉnh và lưu được.");
     log("Web Bluetooth không khả dụng trong trình duyệt này.");
     return;
   }
   try{
-    setStatus("Đang mở danh sách Bluetooth… Chọn đúng cc pro.");
-    log("Mở danh sách tất cả thiết bị Bluetooth gần đây.");
-    device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[AIROHA_SERVICE]});
+    if(useFallback){
+      setStatus("Cảnh báo: đang mở danh sách TẤT CẢ thiết bị Bluetooth gần đây, dễ chọn nhầm. Chỉ chọn đúng cc pro.");
+      log("CẢNH BÁO: dùng đường dự phòng hiện tất cả thiết bị; chỉ chọn đúng cc pro.");
+      device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[AIROHA_SERVICE]});
+    }else{
+      setStatus("Đang mở danh sách Bluetooth đã lọc cc pro… Chọn đúng cc pro.");
+      log("Mở danh sách Bluetooth lọc theo tên cc pro.");
+      device=await navigator.bluetooth.requestDevice({
+        filters:[{namePrefix:"cc pro"},{namePrefix:"cc"}],
+        optionalServices:[AIROHA_SERVICE]
+      });
+    }
     log("Đã chọn thiết bị: "+(device.name||"(không tên)"));
     device.addEventListener("gattserverdisconnected",()=>{
-      writeChar=null;setStatus("Tai nghe đã ngắt kết nối Bluetooth.");log("Bluetooth đã ngắt.");
+      writeChar=null;fingerprintVerified=false;
+      rxWaiters.forEach(w=>{clearTimeout(w.timer);w.res(false);});rxWaiters=[];
+      setStatus("Tai nghe đã ngắt kết nối Bluetooth.");log("Bluetooth đã ngắt.");
     });
     const server=await device.gatt.connect();
     log("GATT đã kết nối.");
@@ -271,13 +346,16 @@ document.getElementById("connectBtn").onclick=async()=>{
         const rx=await service.getCharacteristic(AIROHA_RX);
         await rx.startNotifications();
         rx.addEventListener("characteristicvaluechanged",ev=>{
-          const v=new Uint8Array(ev.target.value.buffer);
-          if(rxWaiter)rxWaiter();log("RX: "+Array.from(v).map(x=>x.toString(16).padStart(2,"0")).join(" "));
+          handleRx(new Uint8Array(ev.target.value.buffer));
         });
       }catch(e){log("Không mở được kênh nhận RX: "+e.message);}
-      setStatus("Đã kết nối Bluetooth và tìm thấy kênh ghi Airoha. Chỉnh xong bấm Áp dụng.");
+      setStatus("Đã kết nối Bluetooth và tìm thấy kênh Airoha. Đang nhận diện tai bằng lệnh chỉ-đọc…");
+      await runFingerprint();
+      setStatus(fingerprintVerified
+        ?"Đã kết nối và tai phản hồi đúng lệnh nhận diện chỉ-đọc. Lệnh đổi chế độ/mức vẫn khóa an toàn; bấm Sao chép nhật ký gửi lại để xác thực tiếp."
+        :"Đã kết nối nhưng tai chưa phản hồi đúng lệnh nhận diện chỉ-đọc. Mọi lệnh SET vẫn khóa; bấm Sao chép nhật ký gửi lại.");
     }catch(e){
-      writeChar=null;
+      writeChar=null;fingerprintVerified=false;
       setStatus("Bluetooth đã kết nối nhưng không tìm thấy kênh ghi Airoha trên tai này. Bấm Sao chép nhật ký ở dưới rồi gửi lại.");
       log("Không tìm thấy service/kênh ghi Airoha: "+e.name+" "+e.message);
       try{
@@ -286,11 +364,13 @@ document.getElementById("connectBtn").onclick=async()=>{
       }catch(e2){log("Không liệt kê được service: "+e2.name+" "+e2.message);}
     }
   }catch(e){
-    writeChar=null;
-    setStatus("Chưa kết nối được: "+e.message);
+    writeChar=null;fingerprintVerified=false;
+    setStatus("Chưa kết nối được: "+e.message+(useFallback?"":" Nếu không thấy cc pro trong danh sách, bấm nút dự phòng Tìm tất cả thiết bị."));
     log("Lỗi kết nối: "+e.message);
   }
-};
+}
+document.getElementById("connectBtn").onclick=()=>connectBluetooth(false);
+document.getElementById("connectAllBtn").onclick=()=>connectBluetooth(true);
 
 document.getElementById("copyLogBtn").onclick=async()=>{
   const text=document.getElementById("status").textContent+"\n"+document.getElementById("log").textContent;

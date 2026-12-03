@@ -45,15 +45,15 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent);margin:0}
 <p class="sub">Chống ồn, xuyên âm và EQ cho tai AB1562F. Mặc định <b>Sony Max</b>: đẩy hiệu năng cao nhất, hao pin chấp nhận.</p>
 
 <section class="card install" id="installCard">
-<h2>Thêm vào màn hình chính</h2>
-<p class="big">Bấm nút <b>Chia sẻ</b> ở Safari → <b>Thêm vào Màn hình chính</b> → <b>Thêm</b>. Sau đó mở app từ biểu tượng ngoài màn hình chính.</p>
+<h2>Mở đúng đường Bluetooth</h2>
+<p class="big">Safari không kết nối Bluetooth được. Hãy mở biểu tượng <b>Chỉnh Tai 1562F</b> ngoài màn hình chính để app chạy trong Bluefy, rồi bấm <b>Kết nối Bluetooth</b>.</p>
 </section>
 
 <section class="card">
 <h2>Kết nối tai nghe</h2>
 <p id="status">Chưa kết nối. Chỉnh và lưu cài đặt vẫn dùng được.</p>
 <button class="primary" id="connectBtn" type="button">Kết nối Bluetooth</button>
-<p class="hint">Nói thẳng: Safari trên iPhone không có Web Bluetooth nên nút này có thể không kết nối được trên iPhone. Bluefy trên iOS hoặc Chrome trên máy tính có thể thử được. App không báo kết nối giả.</p>
+<p class="hint" id="connectHint">Lấy cả hai tai ra khỏi hộp, để gần điện thoại rồi bấm Kết nối và chọn đúng <b>cc pro</b>.</p>
 </section>
 
 <section class="card">
@@ -102,6 +102,7 @@ input[type=range]{width:100%;height:44px;accent-color:var(--accent);margin:0}
 <section class="card">
 <h2>Nhật ký</h2>
 <div id="log"></div>
+<button type="button" id="copyLogBtn" style="width:100%;margin-top:12px">Sao chép nhật ký gửi lại</button>
 </section>
 </main>
 
@@ -207,7 +208,9 @@ function levelPayload(){
   return[0x00,0x1e,lv&0xff,(lv>>8)&0xff];
 }
 async function writeFrame(frame,label){
-  if(writeChar.writeValueWithResponse)await writeChar.writeValueWithResponse(frame);
+  const p=writeChar.properties||{};
+  if(p.writeWithoutResponse&&writeChar.writeValueWithoutResponse)await writeChar.writeValueWithoutResponse(frame);
+  else if(p.write&&writeChar.writeValueWithResponse)await writeChar.writeValueWithResponse(frame);
   else await writeChar.writeValue(frame);
   log("TX "+label+": "+Array.from(frame).map(x=>x.toString(16).padStart(2,"0")).join(" "));
 }
@@ -250,9 +253,9 @@ document.getElementById("connectBtn").onclick=async()=>{
     return;
   }
   try{
-    setStatus("Đang mở danh sách Bluetooth…");
-    try{device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"cc"},{namePrefix:"CC"},{services:[AIROHA_SERVICE]}],optionalServices:[AIROHA_SERVICE]});}
-    catch(e){if(e.name!=="NotFoundError")throw e;log("Không thấy tai cc/Airoha, mở danh sách tất cả thiết bị.");device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[AIROHA_SERVICE]});}
+    setStatus("Đang mở danh sách Bluetooth… Chọn đúng cc pro.");
+    log("Mở danh sách tất cả thiết bị Bluetooth gần đây.");
+    device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[AIROHA_SERVICE]});
     log("Đã chọn thiết bị: "+(device.name||"(không tên)"));
     device.addEventListener("gattserverdisconnected",()=>{
       writeChar=null;setStatus("Tai nghe đã ngắt kết nối Bluetooth.");log("Bluetooth đã ngắt.");
@@ -261,7 +264,9 @@ document.getElementById("connectBtn").onclick=async()=>{
     log("GATT đã kết nối.");
     try{
       const service=await server.getPrimaryService(AIROHA_SERVICE);
+      log("Đã thấy service Airoha.");
       writeChar=await service.getCharacteristic(AIROHA_TX);
+      log("Kênh ghi TX: write="+!!(writeChar.properties&&writeChar.properties.write)+", writeWithoutResponse="+!!(writeChar.properties&&writeChar.properties.writeWithoutResponse)+".");
       try{
         const rx=await service.getCharacteristic(AIROHA_RX);
         await rx.startNotifications();
@@ -273,8 +278,12 @@ document.getElementById("connectBtn").onclick=async()=>{
       setStatus("Đã kết nối Bluetooth và tìm thấy kênh ghi Airoha. Chỉnh xong bấm Áp dụng.");
     }catch(e){
       writeChar=null;
-      setStatus("Bluetooth đã kết nối nhưng không tìm thấy kênh ghi Airoha trên tai này. App không gửi lệnh được; cài đặt vẫn lưu trong app.");
-      log("Không tìm thấy service/kênh ghi Airoha: "+e.message);
+      setStatus("Bluetooth đã kết nối nhưng không tìm thấy kênh ghi Airoha trên tai này. Bấm Sao chép nhật ký ở dưới rồi gửi lại.");
+      log("Không tìm thấy service/kênh ghi Airoha: "+e.name+" "+e.message);
+      try{
+        const services=await server.getPrimaryServices();
+        log("Service đọc được: "+(services.map(s=>s.uuid).join(", ")||"(không có)"));
+      }catch(e2){log("Không liệt kê được service: "+e2.name+" "+e2.message);}
     }
   }catch(e){
     writeChar=null;
@@ -283,8 +292,18 @@ document.getElementById("connectBtn").onclick=async()=>{
   }
 };
 
-if(window.navigator.standalone||window.matchMedia("(display-mode: standalone)").matches){
+document.getElementById("copyLogBtn").onclick=async()=>{
+  const text=document.getElementById("status").textContent+"\n"+document.getElementById("log").textContent;
+  try{await navigator.clipboard.writeText(text);log("Đã sao chép nhật ký.");}
+  catch(e){log("Không sao chép tự động được: "+e.message);window.prompt("Sao chép nhật ký này:",text);}
+};
+if(navigator.bluetooth||window.navigator.standalone||window.matchMedia("(display-mode: standalone)").matches){
   document.getElementById("installCard").style.display="none";
+}
+if(navigator.bluetooth){
+  setStatus("Bluetooth sẵn sàng. Lấy cả hai tai ra khỏi hộp rồi bấm Kết nối Bluetooth.");
+}else{
+  document.getElementById("connectHint").textContent="Trình duyệt này không có Bluetooth. Mở biểu tượng Chỉnh Tai 1562F ngoài màn hình chính để chạy trong Bluefy.";
 }
 if("serviceWorker" in navigator){
   navigator.serviceWorker.register("sw.js").then(()=>log("Đã bật chế độ offline.")).catch(e=>log("Service worker lỗi: "+e.message));

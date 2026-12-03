@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Chỉnh Tai 1562F</title>
+<meta name="theme-color" content="#0b0f14">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tai 1562F">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--card:#151d27;--line:#263242;--text:#f2f6fb;--muted:#9fb0c3;--accent:#22c7a9;--accent2:#ffb020;--danger:#ff6b6b}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:calc(16px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom))}
+main{max-width:560px;margin:0 auto}
+h1{font-size:28px;margin:4px 0 2px} .sub{color:var(--muted);margin:0 0 16px;line-height:1.45}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:18px;margin:14px 0}
+h2{font-size:19px;margin:0 0 12px}.hint{color:var(--muted);font-size:14px;line-height:1.5}
+button{font:inherit;border:0;border-radius:14px;padding:14px 16px;background:#223144;color:var(--text);font-weight:700;cursor:pointer}
+button:active{transform:scale(.98)} button.primary{background:var(--accent);color:#04231c;width:100%;font-size:18px;padding:17px}
+button.warn{background:#2a2113;color:var(--accent2)} .row{display:flex;gap:10px}.row>*{flex:1}
+.presets{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}.presets button{padding:13px 6px;font-size:15px}
+.presets button.active{background:var(--accent);color:#04231c}
+.modes{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px}.modes button.active{background:#e8f6ff;color:#0b2233}
+.slider{margin:20px 0}.slider label{display:flex;justify-content:space-between;font-size:18px;font-weight:750;margin-bottom:10px}
+.slider output{color:var(--accent);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:44px;accent-color:var(--accent);margin:0}
+.eqrow{display:grid;grid-template-columns:52px 1fr 58px;align-items:center;gap:8px;margin:2px 0}
+.eqrow span{color:var(--muted);font-weight:700}.eqrow output{text-align:right;font-variant-numeric:tabular-nums}
+.eqrow input{height:36px}
+.switch{display:flex;justify-content:space-between;align-items:center;gap:14px;font-size:17px;font-weight:700}
+.switch input{width:58px;height:34px;accent-color:var(--accent)}
+#status{white-space:pre-wrap;line-height:1.55;background:#0e151f;border:1px solid var(--line);border-radius:14px;padding:13px;min-height:52px}
+#log{white-space:pre-wrap;word-break:break-word;color:var(--muted);font:12px/1.5 ui-monospace,Menlo,monospace;max-height:180px;overflow:auto}
+.install{border-color:#31584f}.big{font-size:17px;line-height:1.55}
+</style>
+</head>
+<body>
+<main>
+<h1>Chỉnh Tai 1562F</h1>
+<p class="sub">Chống ồn, xuyên âm và EQ cho tai AB1562F. Mặc định <b>Sony Max</b>: đẩy hiệu năng cao nhất, hao pin chấp nhận.</p>
+
+<section class="card install" id="installCard">
+<h2>Thêm vào màn hình chính</h2>
+<p class="big">Bấm nút <b>Chia sẻ</b> ở Safari → <b>Thêm vào Màn hình chính</b> → <b>Thêm</b>. Sau đó mở app từ biểu tượng ngoài màn hình chính.</p>
+</section>
+
+<section class="card">
+<h2>Kết nối tai nghe</h2>
+<p id="status">Chưa kết nối. Chỉnh và lưu cài đặt vẫn dùng được.</p>
+<button class="primary" id="connectBtn" type="button">Kết nối Bluetooth</button>
+<p class="hint">Nói thẳng: Safari trên iPhone không có Web Bluetooth nên nút này có thể không kết nối được trên iPhone. Bluefy trên iOS hoặc Chrome trên máy tính có thể thử được. App không báo kết nối giả.</p>
+</section>
+
+<section class="card">
+<h2>Preset</h2>
+<div class="presets" id="presets"></div>
+<p class="hint" id="presetHint"></p>
+</section>
+
+<section class="card">
+<h2>Chế độ</h2>
+<div class="modes" id="modes">
+<button type="button" data-mode="off">Tắt</button>
+<button type="button" data-mode="anc">Chống ồn</button>
+<button type="button" data-mode="transparency">Xuyên âm</button>
+</div>
+
+<div class="slider">
+<label for="anc">Chống ồn <output id="ancOut"></output></label>
+<input id="anc" type="range" min="-10" max="10" step="1">
+</div>
+<div class="slider">
+<label for="transparency">Xuyên âm <output id="transparencyOut"></output></label>
+<input id="transparency" type="range" min="-10" max="10" step="1">
+</div>
+<label class="switch">Chống rè xuyên âm
+<input id="antiCrackle" type="checkbox">
+</label>
+<p class="hint" id="crackleHint"></p>
+</section>
+
+<section class="card">
+<h2>EQ 10 band</h2>
+<div id="eq"></div>
+<p class="hint" id="preampHint"></p>
+<p class="hint">EQ được lưu trong app. Định dạng ghi EQ xuống đúng profile tai này chưa kiểm chứng nên app không ghi mù xuống tai.</p>
+</section>
+
+<section class="card">
+<div class="row">
+<button class="primary" id="applyBtn" type="button">Áp dụng</button>
+<button class="warn" id="resetBtn" type="button">Đặt lại</button>
+</div>
+<p class="hint">Áp dụng luôn lưu cài đặt. Chỉ khi đã kết nối Bluetooth thật, app mới gửi lệnh chế độ + mức xuống tai.</p>
+</section>
+
+<section class="card">
+<h2>Nhật ký</h2>
+<div id="log"></div>
+</section>
+</main>
+
+<script>
+"use strict";
+const BANDS=[31,62,125,250,500,1000,2000,4000,8000,16000];
+const PRESETS={
+  "Sony Max":{mode:"anc",anc:10,transparency:10,preamp:-4.5,eq:[4.5,4,2,-1.5,-1,0,1.5,2,2.5,3],hint:"Sony Max: bass sâu gọn, vocal rõ, treble thoáng, chống ồn + xuyên âm cao nhất."},
+  "Remix Clear":{mode:"anc",anc:10,transparency:6,preamp:-3.5,eq:[3,2.5,0,-3,-2.5,-0.5,1.5,2.5,3,2.5],hint:"Remix Clear: cắt vùng đục 250–500 Hz, kick chắc, vocal và hi-hat tách lớp."},
+  "Bass Max":{mode:"anc",anc:10,transparency:6,preamp:-6.5,eq:[6.5,6,4,0.5,-1.5,-1,0,1,1.5,1],hint:"Bass Max: lực bass tối đa. Nếu rè hoặc phè, giảm 31/62 Hz mỗi dải 1 dB."}
+};
+const KEY="chinh-tai-1562f.v1";
+const CRACKLE_CAP=2;
+const AIROHA_SERVICE="5052494d-2dab-0341-6972-6f6861424c45";
+const AIROHA_TX="43484152-2dab-3241-6972-6f6861424c45";
+const AIROHA_RX="43484152-2dab-3141-6972-6f6861424c45";
+let state=load();
+let device=null, writeChar=null;
+
+function defaults(){const p=PRESETS["Sony Max"];return{preset:"Sony Max",mode:p.mode,anc:p.anc,transparency:p.transparency,antiCrackle:true,eq:p.eq.slice(),preamp:p.preamp};}
+function load(){
+  try{
+    const s=JSON.parse(localStorage.getItem(KEY));
+    if(s&&Array.isArray(s.eq)&&s.eq.length===10)return Object.assign(defaults(),s);
+  }catch(e){}
+  return defaults();
+}
+function save(){localStorage.setItem(KEY,JSON.stringify(state));}
+function fmt(v){return (v>0?"+":"")+Number(v).toFixed(Number.isInteger(v)?0:1);}
+function effectiveTransparency(){return state.antiCrackle?Math.min(state.transparency,CRACKLE_CAP):state.transparency;}
+function log(msg){
+  const el=document.getElementById("log");
+  el.textContent+=new Date().toLocaleTimeString("vi-VN")+" "+msg+"\n";
+  el.scrollTop=el.scrollHeight;
+}
+function setStatus(msg){document.getElementById("status").textContent=msg;}
+
+const presetsEl=document.getElementById("presets");
+Object.keys(PRESETS).forEach(name=>{
+  const b=document.createElement("button");
+  b.type="button";b.textContent=name;b.dataset.preset=name;
+  b.onclick=()=>{
+    const p=PRESETS[name];
+    state.preset=name;state.mode=p.mode;state.anc=p.anc;state.transparency=p.transparency;state.eq=p.eq.slice();state.preamp=p.preamp;
+    save();render();log("Đã chọn preset "+name+" (chưa gửi xuống tai).");
+  };
+  presetsEl.appendChild(b);
+});
+
+document.querySelectorAll("#modes button").forEach(b=>{
+  b.onclick=()=>{state.mode=b.dataset.mode;state.preset="Tùy chỉnh";save();render();};
+});
+
+const eqEl=document.getElementById("eq");
+BANDS.forEach((band,i)=>{
+  const row=document.createElement("div");row.className="eqrow";
+  const label=document.createElement("span");label.textContent=band>=1000?(band/1000)+"k":band;
+  const input=document.createElement("input");
+  input.type="range";input.min="-6";input.max="7";input.step="0.5";input.setAttribute("aria-label","EQ "+band+" Hz");
+  const out=document.createElement("output");
+  input.oninput=()=>{state.eq[i]=Number(input.value);state.preset="Tùy chỉnh";save();render(false);};
+  row.append(label,input,out);eqEl.appendChild(row);
+});
+
+const ancEl=document.getElementById("anc"), transEl=document.getElementById("transparency"), crackleEl=document.getElementById("antiCrackle");
+ancEl.oninput=()=>{state.anc=Number(ancEl.value);state.preset="Tùy chỉnh";save();render(false);};
+transEl.oninput=()=>{state.transparency=Number(transEl.value);state.preset="Tùy chỉnh";save();render(false);};
+crackleEl.onchange=()=>{state.antiCrackle=crackleEl.checked;save();render(false);};
+
+function render(syncInputs=true){
+  document.querySelectorAll("#presets button").forEach(b=>b.classList.toggle("active",b.dataset.preset===state.preset));
+  document.querySelectorAll("#modes button").forEach(b=>b.classList.toggle("active",b.dataset.mode===state.mode));
+  if(syncInputs){ancEl.value=state.anc;transEl.value=state.transparency;crackleEl.checked=state.antiCrackle;}
+  document.getElementById("ancOut").textContent=fmt(state.anc);
+  document.getElementById("transparencyOut").textContent=fmt(state.transparency)+(state.antiCrackle&&state.transparency>CRACKLE_CAP?" → gửi "+fmt(CRACKLE_CAP):"");
+  document.getElementById("presetHint").textContent=PRESETS[state.preset]?PRESETS[state.preset].hint:"Tùy chỉnh theo tay anh.";
+  document.getElementById("crackleHint").textContent=state.antiCrackle
+    ?"Đang bật: xuyên âm gửi thật bị kẹp ở +2 để tránh rè. Tắt chống rè mới đẩy xuyên âm lên hết cỡ."
+    :"Đang tắt: xuyên âm đẩy hết cỡ. Nếu rè, hạ xuyên âm xuống 1 nấc hoặc bật lại chống rè.";
+  document.getElementById("preampHint").textContent="Preamp của preset: "+fmt(state.preamp)+" dB (chống vỡ tiếng khi tăng bass/treble).";
+  document.querySelectorAll(".eqrow").forEach((row,i)=>{
+    const input=row.querySelector("input"),out=row.querySelector("output");
+    if(syncInputs)input.value=state.eq[i];
+    out.textContent=fmt(state.eq[i])+" dB";
+  });
+}
+
+function raceFrame(op,payload){
+  const len=2+payload.length;
+  return new Uint8Array([0x05,0x5a,len&0xff,(len>>8)&0xff,op&0xff,(op>>8)&0xff,...payload]);
+}
+function modePayloads(){
+  // Tai clone cc pro: thử biến thể clone trước, không có phản hồi đọc lại thì thử payload JBL/AB1562.
+  if(state.mode==="off")return[[0x00,0x0b]];
+  if(state.mode==="transparency")return[[0x00,0x0a,0x09,0x04],[0x00,0x0a,0x0a]];
+  return[[0x00,0x0a,0x01,0x00],[0x00,0x0a,0x01]];
+}
+let rxWaiter=null;
+function waitRx(ms){return new Promise(res=>{const t=setTimeout(()=>{rxWaiter=null;res(false);},ms);rxWaiter=()=>{clearTimeout(t);rxWaiter=null;res(true);};});}
+function levelPayload(){
+  const level=state.mode==="transparency"?effectiveTransparency():state.anc;
+  const lv=Math.max(-10,Math.min(10,Math.round(level)));
+  return[0x00,0x1e,lv&0xff,(lv>>8)&0xff];
+}
+async function writeFrame(frame,label){
+  if(writeChar.writeValueWithResponse)await writeChar.writeValueWithResponse(frame);
+  else await writeChar.writeValue(frame);
+  log("TX "+label+": "+Array.from(frame).map(x=>x.toString(16).padStart(2,"0")).join(" "));
+}
+
+document.getElementById("applyBtn").onclick=async()=>{
+  save();
+  if(!writeChar){
+    setStatus("Đã lưu cài đặt trong app. Chưa gửi xuống tai vì chưa có kết nối Bluetooth thật.");
+    log("Áp dụng: đã lưu local, không gửi lệnh (chưa kết nối).");
+    return;
+  }
+  try{
+    let verified=false;
+    for(const mp of modePayloads()){
+      await writeFrame(raceFrame(0x0e06,mp),"mode");
+      if(state.mode!=="off")await writeFrame(raceFrame(0x0e06,levelPayload()),"level");
+      await writeFrame(raceFrame(0x0901,[0x05,0x00]),"read-mode");
+      await writeFrame(raceFrame(0x0901,[0x07,0x00]),"read-level");
+      if(await waitRx(1200)){verified=true;break;}
+      log("Chưa thấy tai phản hồi, thử payload tiếp theo nếu có.");
+    }
+    setStatus(verified?"Tai đã phản hồi lệnh. Nghe thử: nếu chưa đổi, chụp nhật ký gửi lại. EQ vẫn chỉ lưu trong app."
+      :"Đã gửi lệnh nhưng tai KHÔNG phản hồi — chưa chứng minh có tác dụng. Chụp nhật ký gửi lại để sửa tiếp.");
+    log("Áp dụng xong, verified="+verified);
+  }catch(e){
+    setStatus("Gửi lệnh thất bại: "+e.message);
+    log("Lỗi gửi lệnh: "+e.message);
+  }
+};
+document.getElementById("resetBtn").onclick=()=>{
+  state=defaults();save();render();
+  setStatus("Đã đặt lại về Sony Max và lưu trong app. Bấm Áp dụng để gửi nếu đang kết nối thật.");
+  log("Đặt lại Sony Max.");
+};
+
+document.getElementById("connectBtn").onclick=async()=>{
+  if(!navigator.bluetooth){
+    setStatus("Trình duyệt này không có Web Bluetooth. Safari iPhone không hỗ trợ; hãy thử Bluefy trên iOS hoặc Chrome trên máy tính. Cài đặt vẫn chỉnh và lưu được.");
+    log("Web Bluetooth không khả dụng trong trình duyệt này.");
+    return;
+  }
+  try{
+    setStatus("Đang mở danh sách Bluetooth…");
+    try{device=await navigator.bluetooth.requestDevice({filters:[{namePrefix:"cc"},{namePrefix:"CC"},{services:[AIROHA_SERVICE]}],optionalServices:[AIROHA_SERVICE]});}
+    catch(e){if(e.name!=="NotFoundError")throw e;log("Không thấy tai cc/Airoha, mở danh sách tất cả thiết bị.");device=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:[AIROHA_SERVICE]});}
+    log("Đã chọn thiết bị: "+(device.name||"(không tên)"));
+    device.addEventListener("gattserverdisconnected",()=>{
+      writeChar=null;setStatus("Tai nghe đã ngắt kết nối Bluetooth.");log("Bluetooth đã ngắt.");
+    });
+    const server=await device.gatt.connect();
+    log("GATT đã kết nối.");
+    try{
+      const service=await server.getPrimaryService(AIROHA_SERVICE);
+      writeChar=await service.getCharacteristic(AIROHA_TX);
+      try{
+        const rx=await service.getCharacteristic(AIROHA_RX);
+        await rx.startNotifications();
+        rx.addEventListener("characteristicvaluechanged",ev=>{
+          const v=new Uint8Array(ev.target.value.buffer);
+          if(rxWaiter)rxWaiter();log("RX: "+Array.from(v).map(x=>x.toString(16).padStart(2,"0")).join(" "));
+        });
+      }catch(e){log("Không mở được kênh nhận RX: "+e.message);}
+      setStatus("Đã kết nối Bluetooth và tìm thấy kênh ghi Airoha. Chỉnh xong bấm Áp dụng.");
+    }catch(e){
+      writeChar=null;
+      setStatus("Bluetooth đã kết nối nhưng không tìm thấy kênh ghi Airoha trên tai này. App không gửi lệnh được; cài đặt vẫn lưu trong app.");
+      log("Không tìm thấy service/kênh ghi Airoha: "+e.message);
+    }
+  }catch(e){
+    writeChar=null;
+    setStatus("Chưa kết nối được: "+e.message);
+    log("Lỗi kết nối: "+e.message);
+  }
+};
+
+if(window.navigator.standalone||window.matchMedia("(display-mode: standalone)").matches){
+  document.getElementById("installCard").style.display="none";
+}
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("sw.js").then(()=>log("Đã bật chế độ offline.")).catch(e=>log("Service worker lỗi: "+e.message));
+}
+render();
+log("App sẵn sàng. Preset hiện tại: "+state.preset+".");
+</script>
+</body>
+</html>
